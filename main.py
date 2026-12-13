@@ -2,6 +2,7 @@ import sys
 from PySide6.QtWidgets import QApplication
 from database import init_db
 from scheduler import rebuild_schedule
+from reminders import ReminderEngine
 from ui.styles import APP_STYLESHEET
 from ui.main_window import MainWindow
 
@@ -18,8 +19,11 @@ def main():
     app.setApplicationName("ADMENT")
     app.setStyleSheet(APP_STYLESHEET)
 
-    # 4. Open the full Adment desktop window
-    window = MainWindow()
+    # 4. Start the 12:00 PM & 8:00 PM local desktop reminder engine
+    reminder_engine = ReminderEngine()
+
+    # 5. Open the full Adment desktop window
+    window = MainWindow(reminder_engine=reminder_engine)
     window.show()
     sys.exit(app.exec())
 
