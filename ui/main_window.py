@@ -18,6 +18,8 @@ from ui.add_work_dialog import AddWorkDialog
 from ui.subjects_page import SubjectsPage
 from ui.practicals_page import PracticalsPage
 from ui.timetable_page import TimetablePage
+from ui.stationery_page import StationeryPage
+from ui.media_library_page import MediaLibraryPage
 
 
 class DailyTaskCard(QFrame):
@@ -164,8 +166,8 @@ class MainWindow(QMainWindow):
             ("Subjects && Syllabus", 5),
             ("Timetable", 6),
             ("To Buy && Stationery", 7),
-            ("Image && File Library", 7),
-            ("Settings", 8),
+            ("Image && File Library", 8),
+            ("Settings", 9),
         ]
 
         for label, page_idx in nav_items:
@@ -185,16 +187,19 @@ class MainWindow(QMainWindow):
         self.subjects_page = SubjectsPage(on_schedule_changed=self.refresh_all)
         self.practicals_page = PracticalsPage(on_schedule_changed=self.refresh_all)
         self.timetable_page = TimetablePage()
+        self.stationery_page = StationeryPage()
+        self.media_library_page = MediaLibraryPage()
 
         self.stack.addWidget(self._build_homepage())           # 0: Minimal Homepage
         self.stack.addWidget(self._build_work_manager_page())  # 1: Active Work Manager
         self.stack.addWidget(self._build_off_days_page())      # 2: Off-Days Manager
         self.stack.addWidget(self._build_records_page())       # 3: Academic Records
-        self.stack.addWidget(self.practicals_page)             # 4: Practical / Lab Records (LIVE)
-        self.stack.addWidget(self.subjects_page)               # 5: Subjects & Syllabus (LIVE)
-        self.stack.addWidget(self.timetable_page)              # 6: Weekly Timetable (LIVE)
-        self.stack.addWidget(self._build_stage_roadmap_page()) # 7: Stage 4 Roadmap Placeholder
-        self.stack.addWidget(self._build_settings_page())      # 8: Settings, Reminders & Backup
+        self.stack.addWidget(self.practicals_page)             # 4: Practical / Lab Records
+        self.stack.addWidget(self.subjects_page)               # 5: Subjects & Syllabus
+        self.stack.addWidget(self.timetable_page)              # 6: Weekly Timetable
+        self.stack.addWidget(self.stationery_page)             # 7: To Buy & Stationery (LIVE)
+        self.stack.addWidget(self.media_library_page)          # 8: Image & File Library (LIVE)
+        self.stack.addWidget(self._build_settings_page())      # 9: Settings, Reminders & Backup
 
         self._switch_page(0, self.nav_buttons[0])
 
@@ -398,29 +403,7 @@ class MainWindow(QMainWindow):
         return page
 
     # ==========================================================
-    # PAGE 7: UPCOMING STAGES ROADMAP
-    # ==========================================================
-    def _build_stage_roadmap_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(36, 30, 36, 24)
-        layout.setSpacing(12)
-
-        title = QLabel("Scheduled for Upcoming Stages")
-        title.setObjectName("GreetingLabel")
-        body = QLabel(
-            "You are running Stage 3 (Core Scheduler + Reminders + Subjects, Practicals & Timetable).\n\n"
-            "• Stage 4: To Buy, Stationery Inventory, A4 Collage Maker & File Attachments\n"
-            "• Stage 5: Full Gemini AI Assistant & Voice Commands"
-        )
-        body.setStyleSheet("color: #4A3F3A; font-size: 14px; line-height: 1.6;")
-        layout.addWidget(title)
-        layout.addWidget(body)
-        layout.addStretch()
-        return page
-
-    # ==========================================================
-    # PAGE 8: SETTINGS, REMINDERS & BACKUP / RESTORE
+    # PAGE 9: SETTINGS, REMINDERS & BACKUP / RESTORE
     # ==========================================================
     def _build_settings_page(self) -> QWidget:
         page = QWidget()
@@ -544,6 +527,8 @@ class MainWindow(QMainWindow):
         self.subjects_page.refresh()
         self.practicals_page.refresh()
         self.timetable_page.refresh()
+        self.stationery_page.refresh()
+        self.media_library_page.refresh()
 
     def _clear_layout(self, layout):
         while layout.count():
@@ -784,6 +769,6 @@ class MainWindow(QMainWindow):
         else:
             self.chat_history_lbl.setText(
                 f"You asked: \"{text}\"\n"
-                "Offline Stage 3 rule-based commands active! Try asking \"What do I have today?\" or \"Add work\". "
+                "Offline Stage 4 rule-based commands active! Try asking \"What do I have today?\" or \"Add work\". "
                 "Full Gemini AI natural-language actions unlock in Stage 5."
             )
