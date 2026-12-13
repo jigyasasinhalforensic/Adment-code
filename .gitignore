@@ -1,4 +1,15 @@
-__pycache__/
-*.pyc
-.env
+@"
+# Personal Adment database, daily backups, and attachments
 data/
+
+# Python cache and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller build artifacts (if packaged later)
+dist/
+build/
+*.spec
+"@ | Set-Content -Path .gitignore -Encoding UTF8
