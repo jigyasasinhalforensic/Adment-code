@@ -4,9 +4,10 @@ from datetime import datetime, date
 from pathlib import Path
 from typing import Optional
 
-# Where Adment stores your private local database and daily backups
+# Where Adment stores your private local database, attachments, and daily backups
 DATA_DIR = Path(__file__).resolve().parent / "data"
 BACKUP_DIR = DATA_DIR / "backups"
+ATTACHMENTS_DIR = DATA_DIR / "attachments"
 DB_PATH = DATA_DIR / "adment.db"
 
 
@@ -28,6 +29,7 @@ def init_db() -> None:
     """Creates Adment's storage tables if they don't exist yet."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
 
     with get_connection() as conn:
         conn.executescript("""
@@ -126,6 +128,31 @@ def init_db() -> None:
                 subject_name TEXT NOT NULL,
                 slot_type TEXT NOT NULL DEFAULT 'Lecture',
                 room TEXT
+            );
+
+            -- STAGE 4 TABLES: Stationery Inventory, To Buy List & File Library
+            CREATE TABLE IF NOT EXISTS stationery_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_name TEXT NOT NULL UNIQUE,
+                quantity INTEGER NOT NULL DEFAULT 0,
+                unit TEXT NOT NULL DEFAULT 'pcs',
+                low_threshold INTEGER NOT NULL DEFAULT 2
+            );
+
+            CREATE TABLE IF NOT EXISTS shopping_list (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_name TEXT NOT NULL,
+                quantity_needed TEXT NOT NULL DEFAULT '1',
+                category TEXT NOT NULL DEFAULT 'Stationery',
+                is_bought INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS file_library (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                subject_tag TEXT,
+                file_path TEXT NOT NULL,
+                added_on TEXT NOT NULL
             );
         """)
     auto_backup_if_needed()
@@ -418,3 +445,92 @@ def get_timetable_slots(day_of_week: Optional[str] = None) -> list[dict]:
 def delete_timetable_slot(slot_id: int) -> None:
     with get_connection() as conn:
         conn.execute("DELETE FROM timetable WHERE id = ?", (slot_id,))
+
+
+# ---------------- STAGE 4: STATIONERY & TO BUY LIST ----------------
+
+def upsert_stationery_item(item_name: str, quantity: int, unit: str = "pcs", low_threshold: int = 2) -> None:
+    with get_connection() as conn:
+        conn.execute("""
+            INSERT INTO stationery_items (item_name, quantity, unit, low_threshold)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(item_name) DO UPDATE SET
+                quantity = excluded.quantity,
+                unit = excluded.unit,
+                low_threshold = excluded.low_threshold
+        """, (item_name.strip(), max(0, int(quantity)), unit.strip() or "pcs", max(0, int(low_threshold))))
+
+
+def get_stationery_items() -> list[dict]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM stationery_items ORDER BY item_name ASC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_stationery_qty(item_id: int, new_qty: int) -> None:
+    with get_connection() as conn:
+        conn.execute("UPDATE stationery_items SET quantity = ? WHERE id = ?", (max(0, int(new_qty)), item_id))
+
+
+def delete_stationery_item(item_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM stationery_items WHERE id = ?", (item_id,))
+
+
+def add_shopping_item(item_name: str, quantity_needed: str = "1", category: str = "Stationery") -> None:
+    with get_connection() as conn:
+        conn.execute("""
+            INSERT INTO shopping_list (item_name, quantity_needed, category, is_bought)
+            VALUES (?, ?, ?, 0)
+        """, (item_name.strip(), quantity_needed.strip() or "1", category))
+
+
+def get_shopping_items() -> list[dict]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM shopping_list ORDER BY is_bought ASC, id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def toggle_shopping_item(item_id: int, is_bought: bool) -> None:
+    with get_connection() as conn:
+        conn.execute("UPDATE shopping_list SET is_bought = ? WHERE id = ?", (1 if is_bought else 0, item_id))
+
+
+def delete_shopping_item(item_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM shopping_list WHERE id = ?", (item_id,))
+
+
+# ---------------- STAGE 4: FILE & IMAGE LIBRARY ----------------
+
+def add_library_file(title: str, subject_tag: str, source_file_path: str) -> Path:
+    """Copies the selected file into data/attachments/ and logs it in SQLite."""
+    ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
+    src = Path(source_file_path)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    dest = ATTACHMENTS_DIR / f"{stamp}_{src.name}"
+    shutil.copy2(src, dest)
+
+    today_str = get_local_today().strftime("%Y-%m-%d")
+    with get_connection() as conn:
+        conn.execute("""
+            INSERT INTO file_library (title, subject_tag, file_path, added_on)
+            VALUES (?, ?, ?, ?)
+        """, (title.strip() or src.stem, subject_tag.strip() or "General", str(dest), today_str))
+    return dest
+
+
+def get_library_files() -> list[dict]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM file_library ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def delete_library_file(file_id: int) -> None:
+    with get_connection() as conn:
+        row = conn.execute("SELECT file_path FROM file_library WHERE id = ?", (file_id,)).fetchone()
+        if row:
+            p = Path(row["file_path"])
+            if p.exists():
+                p.unlink(missing_ok=True)
+        conn.execute("DELETE FROM file_library WHERE id = ?", (file_id,))
