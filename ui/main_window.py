@@ -13,6 +13,8 @@ from database import (
     get_setting, set_setting, DB_PATH
 )
 from scheduler import rebuild_schedule, update_daily_progress
+from assistant_engine import process_assistant_query
+from voice_engine import VoiceListenerThread
 from ui.bunny_widget import BunnyRewardWidget
 from ui.add_work_dialog import AddWorkDialog
 from ui.subjects_page import SubjectsPage
@@ -112,6 +114,7 @@ class MainWindow(QMainWindow):
     def __init__(self, reminder_engine=None):
         super().__init__()
         self.reminder_engine = reminder_engine
+        self.voice_thread: VoiceListenerThread | None = None
         self.setWindowTitle("ADMENT — Academic Work & Scheduling Assistant")
         self.resize(1120, 740)
         self.nav_buttons: list[QPushButton] = []
@@ -197,9 +200,9 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.practicals_page)             # 4: Practical / Lab Records
         self.stack.addWidget(self.subjects_page)               # 5: Subjects & Syllabus
         self.stack.addWidget(self.timetable_page)              # 6: Weekly Timetable
-        self.stack.addWidget(self.stationery_page)             # 7: To Buy & Stationery (LIVE)
-        self.stack.addWidget(self.media_library_page)          # 8: Image & File Library (LIVE)
-        self.stack.addWidget(self._build_settings_page())      # 9: Settings, Reminders & Backup
+        self.stack.addWidget(self.stationery_page)             # 7: To Buy & Stationery
+        self.stack.addWidget(self.media_library_page)          # 8: Image & File Library
+        self.stack.addWidget(self._build_settings_page())      # 9: Settings, Reminders, AI & Backup
 
         self._switch_page(0, self.nav_buttons[0])
 
@@ -269,9 +272,10 @@ class MainWindow(QMainWindow):
         drawer_layout.addLayout(drawer_top)
 
         self.chat_history_lbl = QLabel(
-            "Hi Jayy! Ask me what you have today, or try:\n"
-            "• \"What do I have today?\"\n"
-            "• \"Add work\""
+            "Hi Jayy! Type or speak any command:\n"
+            "• \"Add assignment 8 pages Forensic Biology due Friday\"\n"
+            "• \"Mark tomorrow as an off day\"\n"
+            "• \"What do I have today?\""
         )
         self.chat_history_lbl.setWordWrap(True)
         self.chat_history_lbl.setStyleSheet("color: #4A3F3A; font-size: 13px; padding: 4px 0;")
@@ -286,21 +290,21 @@ class MainWindow(QMainWindow):
         cmd_layout.setSpacing(8)
 
         self.cmd_input = QLineEdit()
-        self.cmd_input.setPlaceholderText("Ask Adment or type a quick command (e.g., 'What is left today?')...")
+        self.cmd_input.setPlaceholderText("Ask Adment or speak a command (e.g., 'Add assignment 6 pages due Friday')...")
         self.cmd_input.setStyleSheet("border: none; background: transparent;")
         self.cmd_input.returnPressed.connect(self._handle_local_command)
 
-        mic_btn = QPushButton("Mic")
-        mic_btn.setObjectName("SecondaryBtn")
-        mic_btn.setToolTip("Voice control unlocks in Stage 5")
-        mic_btn.clicked.connect(self._on_mic_clicked)
+        self.mic_btn = QPushButton("Mic")
+        self.mic_btn.setObjectName("SecondaryBtn")
+        self.mic_btn.setToolTip("Speak a command using your microphone")
+        self.mic_btn.clicked.connect(self._on_mic_clicked)
 
         send_btn = QPushButton("Ask")
         send_btn.setObjectName("PrimaryBtn")
         send_btn.clicked.connect(self._handle_local_command)
 
         cmd_layout.addWidget(self.cmd_input, stretch=1)
-        cmd_layout.addWidget(mic_btn)
+        cmd_layout.addWidget(self.mic_btn)
         cmd_layout.addWidget(send_btn)
         assistant_wrapper.addWidget(cmd_bar)
 
@@ -403,13 +407,13 @@ class MainWindow(QMainWindow):
         return page
 
     # ==========================================================
-    # PAGE 9: SETTINGS, REMINDERS & BACKUP / RESTORE
+    # PAGE 9: SETTINGS, REMINDERS, AI & BACKUP / RESTORE
     # ==========================================================
     def _build_settings_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(36, 30, 36, 24)
-        layout.setSpacing(16)
+        layout.setSpacing(14)
 
         title = QLabel("Settings, Reminders & Data Integrity")
         title.setObjectName("GreetingLabel")
@@ -419,8 +423,8 @@ class MainWindow(QMainWindow):
         rem_card = QFrame()
         rem_card.setObjectName("TaskCard")
         rem_layout = QVBoxLayout(rem_card)
-        rem_layout.setContentsMargins(20, 18, 20, 18)
-        rem_layout.setSpacing(12)
+        rem_layout.setContentsMargins(20, 16, 20, 16)
+        rem_layout.setSpacing(10)
 
         rem_heading = QLabel("Daily Desktop Reminders (Local System Time)")
         rem_heading.setObjectName("SectionHeading")
@@ -469,12 +473,47 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(rem_card)
 
+        # --- Gemini AI Assistant Card ---
+        ai_card = QFrame()
+        ai_card.setObjectName("TaskCard")
+        ai_layout = QVBoxLayout(ai_card)
+        ai_layout.setContentsMargins(20, 16, 20, 16)
+        ai_layout.setSpacing(10)
+
+        ai_heading = QLabel("Adment AI Assistant (Optional Gemini API Key)")
+        ai_heading.setObjectName("SectionHeading")
+        ai_layout.addWidget(ai_heading)
+
+        ai_desc = QLabel(
+            "Adment's built-in offline natural-language & voice parser always works without internet. "
+            "Optionally paste a Google Gemini API key below for full conversational reasoning:"
+        )
+        ai_desc.setWordWrap(True)
+        ai_desc.setObjectName("DateSubLabel")
+        ai_layout.addWidget(ai_desc)
+
+        ai_row = QHBoxLayout()
+        self.gemini_key_input = QLineEdit()
+        self.gemini_key_input.setEchoMode(QLineEdit.Password)
+        self.gemini_key_input.setPlaceholderText("Paste Gemini API key (leave blank for 100% offline mode)")
+        self.gemini_key_input.setText(get_setting("gemini_api_key", ""))
+
+        save_key_btn = QPushButton("Save API Key")
+        save_key_btn.setObjectName("PrimaryBtn")
+        save_key_btn.clicked.connect(self._on_save_gemini_key)
+
+        ai_row.addWidget(self.gemini_key_input, stretch=1)
+        ai_row.addWidget(save_key_btn)
+        ai_layout.addLayout(ai_row)
+
+        layout.addWidget(ai_card)
+
         # --- Database Backup Card ---
         db_card = QFrame()
         db_card.setObjectName("TaskCard")
         db_layout = QVBoxLayout(db_card)
-        db_layout.setContentsMargins(20, 18, 20, 18)
-        db_layout.setSpacing(12)
+        db_layout.setContentsMargins(20, 16, 20, 16)
+        db_layout.setSpacing(10)
 
         db_heading = QLabel("Local Database & Backups")
         db_heading.setObjectName("SectionHeading")
@@ -662,7 +701,7 @@ class MainWindow(QMainWindow):
         self.records_list_layout.addStretch()
 
     # ==========================================================
-    # DIALOGS, SETTINGS & LOCAL COMMAND BAR ACTIONS
+    # DIALOGS, SETTINGS, AI & VOICE COMMAND BAR ACTIONS
     # ==========================================================
     def _open_add_work_dialog(self):
         dlg = AddWorkDialog(parent=self)
@@ -719,6 +758,14 @@ class MainWindow(QMainWindow):
             f"Evening Check-In: {self.evening_time_edit.time().toString('hh:mm AP')}"
         )
 
+    def _on_save_gemini_key(self):
+        key_val = self.gemini_key_input.text().strip()
+        set_setting("gemini_api_key", key_val)
+        if key_val:
+            QMessageBox.information(self, "API Key Saved", "Gemini AI key saved locally in your Adment database.")
+        else:
+            QMessageBox.information(self, "Offline Mode Active", "API key cleared. Adment will use its built-in offline assistant.")
+
     def _on_test_reminder(self):
         if self.reminder_engine:
             self.reminder_engine.send_test_reminder()
@@ -738,11 +785,31 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Restored", "Database restored successfully.")
 
     def _on_mic_clicked(self):
+        if self.voice_thread and self.voice_thread.isRunning():
+            return
+        self.voice_thread = VoiceListenerThread(self)
+        self.voice_thread.listening_started.connect(self._on_voice_started)
+        self.voice_thread.transcribed.connect(self._on_voice_transcribed)
+        self.voice_thread.error_occurred.connect(self._on_voice_error)
+        self.voice_thread.start()
+
+    def _on_voice_started(self):
+        self.mic_btn.setText("Listening...")
+        self.mic_btn.setEnabled(False)
         self.chat_drawer.setVisible(True)
-        self.chat_history_lbl.setText(
-            "Voice input is scheduled for Stage 5 once our core scheduling and reminders are rock-solid. "
-            "For now, type any command below!"
-        )
+        self.chat_history_lbl.setText("Listening to your microphone, Jayy... speak your command clearly.")
+
+    def _on_voice_transcribed(self, spoken_text: str):
+        self.mic_btn.setText("Mic")
+        self.mic_btn.setEnabled(True)
+        self.cmd_input.setText(spoken_text)
+        self._handle_local_command()
+
+    def _on_voice_error(self, err_msg: str):
+        self.mic_btn.setText("Mic")
+        self.mic_btn.setEnabled(True)
+        self.chat_drawer.setVisible(True)
+        self.chat_history_lbl.setText(err_msg)
 
     def _handle_local_command(self):
         text = self.cmd_input.text().strip()
@@ -750,25 +817,8 @@ class MainWindow(QMainWindow):
             return
         self.cmd_input.clear()
         self.chat_drawer.setVisible(True)
-        low = text.lower()
 
-        if "today" in low or "left" in low or "what do i have" in low:
-            tasks = get_today_tasks()
-            pending = [t for t in tasks if not t["is_completed"]]
-            if not pending:
-                self.chat_history_lbl.setText("You have finished all compulsory work for today, Jayy!")
-            else:
-                lines = [
-                    f"• {t['title']}: {t['planned_units'] - t['daily_completed']} {t['unit_label']} remaining today (Due {t['submission_date']})"
-                    for t in pending
-                ]
-                self.chat_history_lbl.setText("Here is what's on your plate today, Jayy:\n" + "\n".join(lines))
-        elif "add" in low:
-            self.chat_history_lbl.setText("Opening the Add Work form for you, Jayy...")
-            self._open_add_work_dialog()
-        else:
-            self.chat_history_lbl.setText(
-                f"You asked: \"{text}\"\n"
-                "Offline Stage 4 rule-based commands active! Try asking \"What do I have today?\" or \"Add work\". "
-                "Full Gemini AI natural-language actions unlock in Stage 5."
-            )
+        reply, did_change = process_assistant_query(text)
+        self.chat_history_lbl.setText(f"You: {text}\n\nAdment: {reply}")
+        if did_change:
+            self.refresh_all()
