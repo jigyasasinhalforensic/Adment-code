@@ -25,7 +25,7 @@ def get_connection() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """Creates Adment's 4 storage tables if they don't exist yet."""
+    """Creates Adment's storage tables if they don't exist yet."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -81,6 +81,15 @@ def init_db() -> None:
                 unit_label TEXT NOT NULL,
                 notes TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            INSERT OR IGNORE INTO app_settings (key, value) VALUES ('morning_reminder', '12:00');
+            INSERT OR IGNORE INTO app_settings (key, value) VALUES ('evening_reminder', '20:00');
+            INSERT OR IGNORE INTO app_settings (key, value) VALUES ('reminders_enabled', '1');
         """)
     auto_backup_if_needed()
 
@@ -242,3 +251,19 @@ def get_today_tasks(today_str: Optional[str] = None) -> list[dict]:
             ORDER BY w.submission_date ASC, w.workload_weight DESC, dt.id ASC
         """, (target,)).fetchall()
         return [dict(r) for r in rows]
+
+
+# ---------------- APP SETTINGS (REMINDER TIMES & FLAGS) ----------------
+
+def get_setting(key: str, default: str = "") -> str:
+    with get_connection() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with get_connection() as conn:
+        conn.execute("""
+            INSERT INTO app_settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """, (key, str(value)))
