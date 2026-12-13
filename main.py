@@ -1,26 +1,28 @@
 import sys
-from PySide6.QtWidgets import QApplication, QMainWindow, QLabel
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+from database import init_db
+from scheduler import rebuild_schedule
+from ui.styles import APP_STYLESHEET
+from ui.main_window import MainWindow
+
 
 def main():
-    # 1. Start the desktop app engine
+    # 1. Open/create the SQLite database & daily backup
+    init_db()
+
+    # 2. Recalculate today's schedule (automatically rolls forward any missed goals)
+    rebuild_schedule()
+
+    # 3. Start the desktop engine and apply your Sand Ivory & Terracotta stylesheet
     app = QApplication(sys.argv)
+    app.setApplicationName("ADMENT")
+    app.setStyleSheet(APP_STYLESHEET)
 
-    # 2. Create the main window frame
-    window = QMainWindow()
-    window.setWindowTitle("ADMENT — Academic Work & Scheduling Assistant")
-    window.resize(950, 620)
-    window.setStyleSheet("background-color: #FAF6F0;")
-
-    # 3. Place a temporary welcome note in the center
-    welcome = QLabel("Welcome to ADMENT, Jayy.")
-    welcome.setAlignment(Qt.AlignCenter)
-    welcome.setStyleSheet("color: #B83B3A; font-size: 22px; font-weight: bold;")
-    window.setCentralWidget(welcome)
-
-    # 4. Show the window and keep it open until you close it
+    # 4. Open the full Adment desktop window
+    window = MainWindow()
     window.show()
     sys.exit(app.exec())
+
 
 if __name__ == "__main__":
     main()
