@@ -90,6 +90,43 @@ def init_db() -> None:
             INSERT OR IGNORE INTO app_settings (key, value) VALUES ('morning_reminder', '12:00');
             INSERT OR IGNORE INTO app_settings (key, value) VALUES ('evening_reminder', '20:00');
             INSERT OR IGNORE INTO app_settings (key, value) VALUES ('reminders_enabled', '1');
+
+            -- STAGE 3 TABLES: Subjects, Syllabus, Practicals & Timetable
+            CREATE TABLE IF NOT EXISTS subjects (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                code TEXT,
+                professor TEXT,
+                credits INTEGER DEFAULT 4
+            );
+
+            CREATE TABLE IF NOT EXISTS syllabus_topics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subject_id INTEGER NOT NULL,
+                unit_name TEXT NOT NULL,
+                topic_title TEXT NOT NULL,
+                is_studied INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS practical_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subject_name TEXT NOT NULL,
+                exp_number TEXT NOT NULL,
+                aim TEXT NOT NULL,
+                date_performed TEXT,
+                record_status TEXT NOT NULL DEFAULT 'Pending Writing',
+                viva_ready INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS timetable (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                day_of_week TEXT NOT NULL,
+                time_slot TEXT NOT NULL,
+                subject_name TEXT NOT NULL,
+                slot_type TEXT NOT NULL DEFAULT 'Lecture',
+                room TEXT
+            );
         """)
     auto_backup_if_needed()
 
@@ -131,7 +168,7 @@ def toggle_off_day(target_date: str, reason: str = "Personal / Off Day") -> bool
         return True
 
 
-# ---------------- WORK CRUD (Add, Edit, Delete, Read) ----------------
+# ---------------- WORK CRUD ----------------
 
 def add_work_item(data: dict) -> int:
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -253,7 +290,7 @@ def get_today_tasks(today_str: Optional[str] = None) -> list[dict]:
         return [dict(r) for r in rows]
 
 
-# ---------------- APP SETTINGS (REMINDER TIMES & FLAGS) ----------------
+# ---------------- APP SETTINGS ----------------
 
 def get_setting(key: str, default: str = "") -> str:
     with get_connection() as conn:
@@ -267,3 +304,117 @@ def set_setting(key: str, value: str) -> None:
             INSERT INTO app_settings (key, value) VALUES (?, ?)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value
         """, (key, str(value)))
+
+
+# ---------------- STAGE 3: SUBJECTS & SYLLABUS ----------------
+
+def add_subject(name: str, code: str = "", professor: str = "", credits: int = 4) -> None:
+    with get_connection() as conn:
+        conn.execute("""
+            INSERT OR IGNORE INTO subjects (name, code, professor, credits)
+            VALUES (?, ?, ?, ?)
+        """, (name.strip(), code.strip(), professor.strip(), int(credits)))
+
+
+def get_subjects() -> list[dict]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM subjects ORDER BY name ASC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def delete_subject(subject_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM subjects WHERE id = ?", (subject_id,))
+
+
+def add_syllabus_topic(subject_id: int, unit_name: str, topic_title: str) -> None:
+    with get_connection() as conn:
+        conn.execute("""
+            INSERT INTO syllabus_topics (subject_id, unit_name, topic_title, is_studied)
+            VALUES (?, ?, ?, 0)
+        """, (subject_id, unit_name.strip() or "Unit 1", topic_title.strip()))
+
+
+def get_syllabus_topics(subject_id: int) -> list[dict]:
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT * FROM syllabus_topics
+            WHERE subject_id = ?
+            ORDER BY unit_name ASC, id ASC
+        """, (subject_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def toggle_syllabus_topic(topic_id: int, is_studied: bool) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE syllabus_topics SET is_studied = ? WHERE id = ?",
+            (1 if is_studied else 0, topic_id)
+        )
+
+
+def delete_syllabus_topic(topic_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM syllabus_topics WHERE id = ?", (topic_id,))
+
+
+# ---------------- STAGE 3: PRACTICAL / LAB RECORDS ----------------
+
+def add_practical_record(
+    subject_name: str, exp_number: str, aim: str,
+    date_performed: str = "", record_status: str = "Pending Writing"
+) -> None:
+    with get_connection() as conn:
+        conn.execute("""
+            INSERT INTO practical_records (subject_name, exp_number, aim, date_performed, record_status, viva_ready)
+            VALUES (?, ?, ?, ?, ?, 0)
+        """, (subject_name.strip(), exp_number.strip(), aim.strip(), date_performed.strip(), record_status))
+
+
+def get_practical_records() -> list[dict]:
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT * FROM practical_records
+            ORDER BY subject_name ASC, id ASC
+        """).fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_practical_status(rec_id: int, new_status: str, viva_ready: bool) -> None:
+    with get_connection() as conn:
+        conn.execute("""
+            UPDATE practical_records
+            SET record_status = ?, viva_ready = ?
+            WHERE id = ?
+        """, (new_status, 1 if viva_ready else 0, rec_id))
+
+
+def delete_practical_record(rec_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM practical_records WHERE id = ?", (rec_id,))
+
+
+# ---------------- STAGE 3: WEEKLY TIMETABLE ----------------
+
+def add_timetable_slot(day_of_week: str, time_slot: str, subject_name: str, slot_type: str = "Lecture", room: str = "") -> None:
+    with get_connection() as conn:
+        conn.execute("""
+            INSERT INTO timetable (day_of_week, time_slot, subject_name, slot_type, room)
+            VALUES (?, ?, ?, ?, ?)
+        """, (day_of_week, time_slot.strip(), subject_name.strip(), slot_type, room.strip()))
+
+
+def get_timetable_slots(day_of_week: Optional[str] = None) -> list[dict]:
+    with get_connection() as conn:
+        if day_of_week:
+            rows = conn.execute("""
+                SELECT * FROM timetable WHERE day_of_week = ? ORDER BY time_slot ASC, id ASC
+            """, (day_of_week,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM timetable ORDER BY time_slot ASC, id ASC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def delete_timetable_slot(slot_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM timetable WHERE id = ?", (slot_id,))
